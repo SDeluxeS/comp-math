@@ -13,7 +13,7 @@ public:
     void print(std::ostream& output) const;
 
 private:
-    double sumAbsoluteResidual_{};
+    double sumResidual_{};
     double maxAbsoluteResidual_{};
     std::size_t processed_{};
 

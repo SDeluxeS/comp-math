@@ -14,10 +14,12 @@ constexpr std::size_t kKnownAnomalousObservationLine = 84;
 } // namespace
 
 void DopplerStatistics::add(const ObservationResult& result) {
+    const double Residual =
+        result.observedHz - result.modelHz;
     const double absoluteResidual =
-        std::abs(result.observedHz - result.modelHz);
+        std::abs(Residual);
 
-    sumAbsoluteResidual_ += absoluteResidual;
+    sumResidual_ += Residual;
     maxAbsoluteResidual_ = std::max(maxAbsoluteResidual_, absoluteResidual);
     ++processed_;
 
@@ -29,7 +31,7 @@ void DopplerStatistics::add(const ObservationResult& result) {
         return;
     }
 
-    sumWithoutAnomaly_ += absoluteResidual;
+    sumWithoutAnomaly_ += Residual;
     maxWithoutAnomaly_ = std::max(maxWithoutAnomaly_, absoluteResidual);
     ++processedWithoutAnomaly_;
 }
@@ -42,8 +44,8 @@ void DopplerStatistics::print(std::ostream& output) const {
 
     output << "\nСтатистика по всем обработанным наблюдениям:\n";
     output << "Количество: " << processed_ << '\n';
-    output << "Среднее |OBS - MODEL|: " << std::setprecision(12)
-           << sumAbsoluteResidual_ / processed_ << " Hz\n";
+    output << "Среднее OBS - MODEL: " << std::setprecision(12)
+           << sumResidual_ / processed_ << " Hz\n";
     output << "Максимальное |OBS - MODEL|: "
            << maxAbsoluteResidual_ << " Hz\n";
 
@@ -51,7 +53,7 @@ void DopplerStatistics::print(std::ostream& output) const {
            << kKnownAnomalousObservationLine << ":\n";
     if (processedWithoutAnomaly_ > 0) {
         output << "Количество: " << processedWithoutAnomaly_ << '\n';
-        output << "Среднее |OBS - MODEL|: "
+        output << "Среднее OBS - MODEL: "
                << sumWithoutAnomaly_ / processedWithoutAnomaly_ << " Hz\n";
         output << "Максимальное |OBS - MODEL|: "
                << maxWithoutAnomaly_ << " Hz\n";

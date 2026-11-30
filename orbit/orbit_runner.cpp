@@ -15,13 +15,13 @@
 
 namespace pipeline {
     int runOrbit(const std::string& outputFile) {
-        const double JD0      = 2455642.75;
+        const double JD0      = 2455642.78;
         const double J2000_JD = 2451545.0;
 
         double h_sec = 60.0;                  
         double h_days = h_sec / DAY_SEC;      
         
-        double T_sec = 26.0 * 3600.0;         
+        double T_sec = 25.0 * 3600.0;         
         int n_steps = (int)(T_sec / h_sec);  
 
         double* ts = nullptr;
