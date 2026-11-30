@@ -3,11 +3,6 @@
 
 #include "include/orbit/mercury_gravity.h"
 
-/*
- * Shared astronomical constants for the RK dynamics and Light-Time parts.
- * Gravitational parameters are expressed in AU^3/day^2, matching the units
- * used by dynamics.c. No GM values are read from SPICE kernels.
- */
 #define ASTRO_AU_KM 149597870.7
 #define ASTRO_DAY_SEC 86400.0
 
@@ -23,9 +18,9 @@
 #define BODY_GM_NEPTUNE_AU3_DAY2   1.5243573478851939e-08
 #define BODY_GM_PLUTO_AU3_DAY2     2.1750964786022513e-12
 
-/* Convert AU^3/day^2 to km^3/s^2 for formulas using km and seconds. */
+
 #define BODY_GM_AU3_DAY2_TO_KM3_SEC2 \
     ((ASTRO_AU_KM * ASTRO_AU_KM * ASTRO_AU_KM) / \
      (ASTRO_DAY_SEC * ASTRO_DAY_SEC))
 
-#endif /* BODY_CONSTANTS_H */
+#endif 

@@ -1,70 +1,84 @@
 .DEFAULT_GOAL := all
 
 CXX ?= g++
+CC  ?= gcc
 
 TARGET := messenger_pipeline
 BUILD_DIR := build
 
 CSPICE_LIB ?= lib/cspice.a
 SOFA_LIB   ?= lib/libsofa_c.a
+QD_INCLUDE ?= /usr/include
+QD_LIBS    ?= -lqd
 
-SHTOOLS_LIBS ?= -lSHTOOLS -lfftw3 -llapack -lblas -lgfortran
+SHTOOLS_LIBS    ?= -lSHTOOLS -lfftw3 -llapack -lblas -lgfortran
 SHTOOLS_LDFLAGS ?= -Llib
 
-QD_LIBS ?= -lqd
-
-CPPFLAGS += -I. -Iinclude -Iinclude/orbit -Iinclude/light-time
+CPPFLAGS += -I. -Iinclude -Iinclude/orbit -Iinclude/light-time -I$(QD_INCLUDE)
+CFLAGS   += -O2 -Wall -Wextra
 CXXFLAGS += -std=c++17 -O2 -Wall -Wextra
 
-ORBIT_OBJECTS := \
-    build/orbit/dynamics.o \
-    build/orbit/integrator.o \
-    build/orbit/mercury_gravity.o \
-    build/orbit/grav.o \
-    build/orbit/orbit_runner.o
+ORBIT_C_SOURCES := \
+    orbit/dynamics.c \
+    orbit/integrator.c
 
-LIGHTTIME_OBJECTS := \
-    build/lighttime/cubic_spline.o \
-    build/lighttime/eop.o \
-    build/lighttime/light_time.o \
-    build/lighttime/lt_runner.o \
-    build/lighttime/spacecraft_ephemeris.o \
-    build/lighttime/spice.o \
-    build/lighttime/stations.o \
-    build/lighttime/time_scales.o
+CPP_SOURCES := \
+    main.cpp \
+    orbit/mercury_gravity.cpp \
+    orbit/grav.cpp \
+    orbit/orbit_runner.cpp \
+    light-time/cubic_spline.cpp \
+    light-time/eop.cpp \
+    light-time/light_time.cpp \
+    light-time/model_context.cpp \
+    light-time/lt_runner.cpp \
+    light-time/spacecraft_ephemeris.cpp \
+    light-time/spice.cpp \
+    light-time/stations.cpp \
+    light-time/time_scales.cpp \
+    doppler/observation_reader.cpp \
+    doppler/ramp_reader.cpp \
+    doppler/ramp_integrator.cpp \
+    doppler/frequency.cpp \
+    doppler/calculator.cpp \
+    doppler/csv_writer.cpp \
+    doppler/statistics.cpp \
+    doppler/ramped_doppler.cpp
 
-MAIN_OBJECT := $(BUILD_DIR)/main.o
+C_OBJECTS   := $(patsubst %.c,$(BUILD_DIR)/%.o,$(ORBIT_C_SOURCES))
+CPP_OBJECTS := $(patsubst %.cpp,$(BUILD_DIR)/%.o,$(CPP_SOURCES))
+OBJECTS     := $(C_OBJECTS) $(CPP_OBJECTS)
+DEPFILES    := $(OBJECTS:.o=.d)
 
-.PHONY: all clean orbit-build lighttime-build run
+.PHONY: all clean check-deps run
 
 all: $(TARGET)
+	@rm -f ramped_doppler
 
-orbit-build:
-	$(MAKE) -f orbit/Makefile.orbit
+check-deps:
+	@test -f "$(CSPICE_LIB)" || { echo "Не найдена библиотека $(CSPICE_LIB)"; exit 1; }
+	@test -f "$(SOFA_LIB)" || { echo "Не найдена библиотека $(SOFA_LIB)"; exit 1; }
+	@test -f "lib/libSHTOOLS.a" || { echo "Не найдена библиотека lib/libSHTOOLS.a"; exit 1; }
+	@test -f "$(QD_INCLUDE)/qd/dd_real.h" || { echo "Не найдены заголовки QD: $(QD_INCLUDE)/qd/dd_real.h"; exit 1; }
 
-lighttime-build:
-	$(MAKE) -f light-time/Makefile.lighttime
-
-$(MAIN_OBJECT): main.cpp
+$(BUILD_DIR)/%.o: %.c | check-deps
 	@mkdir -p $(@D)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
-$(TARGET): orbit-build lighttime-build $(MAIN_OBJECT)
-	$(CXX) -o $@ \
-		$(MAIN_OBJECT) \
-		$(ORBIT_OBJECTS) \
-		$(LIGHTTIME_OBJECTS) \
-		$(CSPICE_LIB) \
-		$(SOFA_LIB) \
+$(BUILD_DIR)/%.o: %.cpp | check-deps
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+$(TARGET): $(OBJECTS)
+	$(CXX) -o $@ $(OBJECTS) \
+		$(CSPICE_LIB) $(SOFA_LIB) \
 		$(SHTOOLS_LDFLAGS) $(SHTOOLS_LIBS) \
-		$(QD_LIBS) \
-		-lm
+		$(QD_LIBS) -lm
 
 run: all
-	mkdir -p results
 	./$(TARGET) $(ARGS)
 
 clean:
-	$(MAKE) -f orbit/Makefile.orbit clean
-	$(MAKE) -f light-time/Makefile.lighttime clean
-	rm -rf $(BUILD_DIR) $(TARGET)
+	rm -rf $(BUILD_DIR) $(TARGET) 
+
+-include $(DEPFILES)

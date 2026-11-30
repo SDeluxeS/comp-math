@@ -157,6 +157,10 @@ const Station& StationCatalog::at(const std::string& id) const {
     return it->second;
 }
 
+const Station& StationCatalog::at(int dsnId) const {
+    return at(std::to_string(dsnId));
+}
+
 std::array<double, 3> StationTransformer::barycentric(
     const Station& station,
     double tdbSeconds) const {

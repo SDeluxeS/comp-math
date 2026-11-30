@@ -5,7 +5,6 @@
 
 #include <array>
 #include <string>
-#include <vector>
 
 namespace lt {
 
@@ -21,7 +20,6 @@ class EopTable {
 public:
     explicit EopTable(const std::string& fileName);
 
-    // Аргумент — дата TAI. Интерполяция выполняется по MJD в TAI.
     EopValue at(const JulianDate& tai) const;
 
 private:

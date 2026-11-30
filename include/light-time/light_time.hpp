@@ -1,15 +1,16 @@
 #pragma once
 
+#include "JulianDate.hpp"
 #include "spacecraft_ephemeris.hpp"
 #include "stations.hpp"
 
+#include <array>
+#include <functional>
 #include <vector>
 
 namespace lt {
 
 struct LightTimeLeg {
-    double emissionTdbSec{};
-    double receptionTdbSec{};
     double geometricSec{};
     double shapiroSec{};
     double totalSec{};
@@ -20,6 +21,13 @@ struct LightTimeLeg {
 struct RoundTripResult {
     LightTimeLeg up;
     LightTimeLeg down;
+    JulianDate transmitTdb;
+    JulianDate bounceTdb;
+    JulianDate receiveTdb;
+
+    double roundTripLightTimeSec() const noexcept {
+        return up.totalSec + down.totalSec;
+    }
 };
 
 class LightTimeSolver {
@@ -31,14 +39,8 @@ public:
                     double gamma = 1.0,
                     double toleranceSec = 1.0e-7);
 
-    LightTimeLeg solveDownlink(double t3TdbSec,
-                               const Station& receiver) const;
-
-    LightTimeLeg solveUplink(double t2TdbSec,
-                             const Station& transmitter) const;
-
     RoundTripResult solveRoundTrip(
-        double t3TdbSec,
+        const JulianDate& t3Tdb,
         const Station& transmitter,
         const Station& receiver) const;
 
@@ -59,6 +61,18 @@ private:
                        const std::array<double, 3>& rB,
                        double* geometric = nullptr,
                        double* shapiro = nullptr) const;
+
+    LightTimeLeg solveBackwardLeg(
+        double fixedTimeTdbSec,
+        const std::array<double, 3>& fixedPosition,
+        const std::function<std::array<double, 3>(double)>& movingPositionAt,
+        const char* legName) const;
+
+    LightTimeLeg solveDownlink(double t3TdbSec,
+                               const Station& receiver) const;
+
+    LightTimeLeg solveUplink(double t2TdbSec,
+                             const Station& transmitter) const;
 
     const Spice& spice_;
     const SpacecraftEphemeris& spacecraft_;

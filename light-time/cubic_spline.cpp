@@ -19,7 +19,7 @@ void CubicSpline::reset(const std::vector<double>& x,
             "CubicSpline requires at least two points");
     }
 
-    for (int i = 0; i < x.size(); ++i) {
+    for (std::size_t i = 0; i < x.size(); ++i) {
         if (!std::isfinite(x[i]) || !std::isfinite(y[i])) {
             throw std::invalid_argument(
                 "CubicSpline input contains non-finite values");

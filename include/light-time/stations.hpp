@@ -1,6 +1,5 @@
 #pragma once
 
-#include "astro_types.hpp"
 #include "eop.hpp"
 #include "spice.hpp"
 #include "time_scales.hpp"
@@ -31,6 +30,7 @@ public:
 
     // Допустимы, например: "14", "DSS-14", "12*" и "DSS-12*".
     const Station& at(const std::string& id) const;
+    const Station& at(int dsnId) const;
 
 private:
     static std::string normalizeId(const std::string& id);

@@ -2,11 +2,12 @@
 #include <cstdio>
 #include <string>
 #include <math.h>
-#include "SpiceUsr.h"     
+#include "spice/SpiceUsr.h"     
 #include "include/orbit/dynamics.h"
 #include "include/orbit/integrator.h"
 #include "include/orbit/mercury_gravity.h"
 #include "include/pipeline/orbit_runner.hpp"
+#include "include/pipeline/project_paths.hpp"
 
 #define AU_KM      149597870.7        
 #define DAY_SEC    86400.0            
@@ -48,8 +49,7 @@ namespace pipeline {
         };
 
         // Загрузка SPICE-ядер
-        furnsh_c("kernels/de442t.bsp");     
-        furnsh_c("kernels/msgr_final.bsp"); 
+        furnsh_c(pipeline::project_paths::kMetaKernel);
         spiceInitialized = true;
 
         if (failed_c()) {
@@ -60,7 +60,7 @@ namespace pipeline {
         }
 
         /* Инициализация поля HgM009 до начала интегрирования. */
-        int grav_status = mercury_gravity_init("kernels/HgM009.sha");
+        int grav_status = mercury_gravity_init(pipeline::project_paths::kMercuryGravityFile);
 
         if (grav_status <= 0) {
             std::cerr << "Ошибка загрузки коэффициентов HgM009.sha (код "
