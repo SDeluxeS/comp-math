@@ -191,20 +191,18 @@ double LightTimeSolver::legEquation(
     return geometricSec + shapiroSec;
 }
 
-LightTimeLeg LightTimeSolver::solveDownlink(
-    double t3TdbSec,
-    const Station& receiver) const {
+LightTimeLeg LightTimeSolver::solveBackwardLeg(
+    double fixedTimeTdbSec,
+    const std::array<double, 3>& fixedPosition,
+    const std::function<std::array<double, 3>(double)>& movingPositionAt,
+    const char* legName) const {
 
-    const std::array<double, 3> r3 =
-        stationTransformer_.barycentric(receiver, t3TdbSec);
+    const std::array<double, 3> movingPositionAtGuess =
+        movingPositionAt(fixedTimeTdbSec);
 
-    // Начальное приближение: геометрическое время при t2 = t3.
-    const std::array<double, 3> r2AtGuess =
-        spacecraft_.barycentricPosition(t3TdbSec, spice_);
-
-    std::array<double,3> initialDelta{};  
-    vsub(r3.data(), r2AtGuess.data(), initialDelta.data()); 
-    double t2 = t3TdbSec - vnorm(initialDelta.data()) / cKmPerSec_;
+    std::array<double, 3> initialDelta{};
+    vsub(fixedPosition.data(), movingPositionAtGuess.data(), initialDelta.data());
+    double tau = vnorm(initialDelta.data()) / cKmPerSec_;
 
     double residual = 0.0;
     constexpr int maxIterations = 50;
@@ -212,129 +210,109 @@ LightTimeLeg LightTimeSolver::solveDownlink(
     for (int iteration = 1;
          iteration <= maxIterations;
          ++iteration) {
-        const std::array<double, 3> r2 =
-            spacecraft_.barycentricPosition(t2, spice_);
+        const double movingTimeTdbSec = fixedTimeTdbSec - tau;
+        const std::array<double, 3> movingPosition =
+            movingPositionAt(movingTimeTdbSec);
 
-        const double tau =
-            legEquation(t2, r2, t3TdbSec, r3);
+        const double nextTau = legEquation(
+            movingTimeTdbSec,
+            movingPosition,
+            fixedTimeTdbSec,
+            fixedPosition);
 
-        const double nextT2 = t3TdbSec - tau;
-        const double step = std::abs(nextT2 - t2);
-
-        t2 = nextT2;
+        const double step = std::abs(nextTau - tau);
+        tau = nextTau;
         residual = step;
 
         if (step <= toleranceSec_) {
-            const std::array<double, 3> r2Final =
-                spacecraft_.barycentricPosition(t2, spice_);
+            const double finalMovingTimeTdbSec = fixedTimeTdbSec - tau;
+            const std::array<double, 3> finalMovingPosition =
+                movingPositionAt(finalMovingTimeTdbSec);
 
             double geometric = 0.0;
             double shapiro = 0.0;
+            const double finalTau = legEquation(
+                finalMovingTimeTdbSec,
+                finalMovingPosition,
+                fixedTimeTdbSec,
+                fixedPosition,
+                &geometric,
+                &shapiro);
 
-            const double tauFinal =
-                legEquation(t2, r2Final,
-                            t3TdbSec, r3,
-                            &geometric, &shapiro);
-
-            residual =
-                std::abs((t3TdbSec - t2) - tauFinal);
-
+            residual = std::abs(finalTau - tau);
             if (residual <= 2.0 * toleranceSec_) {
                 return {
-                    t2,
-                    t3TdbSec,
                     geometric,
                     shapiro,
-                    tauFinal,
+                    finalTau,
                     residual,
                     iteration
                 };
             }
+
+            tau = finalTau;
         }
     }
 
     throw std::runtime_error(
-        "Downlink light-time solution did not converge; residual=" +
+        std::string(legName) +
+        " light-time solution did not converge; residual=" +
         std::to_string(residual));
+}
+
+LightTimeLeg LightTimeSolver::solveDownlink(
+    double t3TdbSec,
+    const Station& receiver) const {
+
+    const std::array<double, 3> receiverPosition =
+        stationTransformer_.barycentric(receiver, t3TdbSec);
+
+    return solveBackwardLeg(
+        t3TdbSec,
+        receiverPosition,
+        [this](double t2TdbSec) {
+            return spacecraft_.barycentricPosition(t2TdbSec, spice_);
+        },
+        "Downlink");
 }
 
 LightTimeLeg LightTimeSolver::solveUplink(
     double t2TdbSec,
     const Station& transmitter) const {
 
-    const std::array<double, 3> r2 =
+    const std::array<double, 3> spacecraftPosition =
         spacecraft_.barycentricPosition(t2TdbSec, spice_);
 
-    const std::array<double, 3> r1AtGuess =
-        stationTransformer_.barycentric(transmitter, t2TdbSec);
-
-    std::array<double, 3> initialDelta{};
-    vsub(r2.data(), r1AtGuess.data(), initialDelta.data());
-    double t1 = t2TdbSec - vnorm(initialDelta.data()) / cKmPerSec_;
-
-    double residual = 0.0;
-    constexpr int maxIterations = 50;
-
-    for (int iteration = 1;
-         iteration <= maxIterations;
-         ++iteration) {
-        const std::array<double, 3> r1 =
-            stationTransformer_.barycentric(transmitter, t1);
-
-        const double tau =
-            legEquation(t1, r1, t2TdbSec, r2);
-
-        const double nextT1 = t2TdbSec - tau;
-        const double step = std::abs(nextT1 - t1);
-
-        t1 = nextT1;
-        residual = step;
-
-        if (step <= toleranceSec_) {
-            const std::array<double, 3> r1Final =
-                stationTransformer_.barycentric(transmitter, t1);
-
-            double geometric = 0.0;
-            double shapiro = 0.0;
-
-            const double tauFinal =
-                legEquation(t1, r1Final,
-                            t2TdbSec, r2,
-                            &geometric, &shapiro);
-
-            residual =
-                std::abs((t2TdbSec - t1) - tauFinal);
-
-            if (residual <= 2.0 * toleranceSec_) {
-                return {
-                    t1,
-                    t2TdbSec,
-                    geometric,
-                    shapiro,
-                    tauFinal,
-                    residual,
-                    iteration
-                };
-            }
-        }
-    }
-
-    throw std::runtime_error(
-        "Uplink light-time solution did not converge; residual=" +
-        std::to_string(residual));
+    return solveBackwardLeg(
+        t2TdbSec,
+        spacecraftPosition,
+        [this, &transmitter](double t1TdbSec) {
+            return stationTransformer_.barycentric(transmitter, t1TdbSec);
+        },
+        "Uplink");
 }
 
 RoundTripResult LightTimeSolver::solveRoundTrip(
-    double t3TdbSec,
+    const JulianDate& t3Tdb,
     const Station& transmitter,
     const Station& receiver) const {
 
-    RoundTripResult result;
+    const double t3TdbSec = t3Tdb.secondsFromJ2000();
+    const LightTimeLeg down = solveDownlink(t3TdbSec, receiver);
 
-    result.down = solveDownlink(t3TdbSec, receiver);
-    result.up = solveUplink(result.down.emissionTdbSec, transmitter);
+    const JulianDate t2Tdb = t3Tdb.addSeconds(-down.totalSec);
+    const LightTimeLeg up =
+        solveUplink(t2Tdb.secondsFromJ2000(), transmitter);
 
-    return result;
+    const JulianDate t1Tdb = t2Tdb.addSeconds(-up.totalSec);
+
+    return {
+        up,
+        down,
+        t1Tdb,
+        t2Tdb,
+        t3Tdb
+    };
 }
 
 } // namespace lt

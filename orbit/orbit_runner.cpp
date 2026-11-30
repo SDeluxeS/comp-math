@@ -2,11 +2,12 @@
 #include <cstdio>
 #include <string>
 #include <math.h>
-#include "SpiceUsr.h"     
+#include "spice/SpiceUsr.h"     
 #include "include/orbit/dynamics.h"
 #include "include/orbit/integrator.h"
 #include "include/orbit/mercury_gravity.h"
 #include "include/pipeline/orbit_runner.hpp"
+#include "include/pipeline/project_paths.hpp"
 
 #define AU_KM      149597870.7        
 #define DAY_SEC    86400.0            
@@ -14,13 +15,13 @@
 
 namespace pipeline {
     int runOrbit(const std::string& outputFile) {
-        const double JD0      = 2455642.75;
+        const double JD0      = 2455642.78;
         const double J2000_JD = 2451545.0;
 
         double h_sec = 60.0;                  
         double h_days = h_sec / DAY_SEC;      
         
-        double T_sec = 26.0 * 3600.0;         
+        double T_sec = 25.0 * 3600.0;         
         int n_steps = (int)(T_sec / h_sec);  
 
         double* ts = nullptr;
@@ -48,8 +49,7 @@ namespace pipeline {
         };
 
         // Загрузка SPICE-ядер
-        furnsh_c("kernels/de442t.bsp");     
-        furnsh_c("kernels/msgr_final.bsp"); 
+        furnsh_c(pipeline::project_paths::kMetaKernel);
         spiceInitialized = true;
 
         if (failed_c()) {
@@ -60,7 +60,7 @@ namespace pipeline {
         }
 
         /* Инициализация поля HgM009 до начала интегрирования. */
-        int grav_status = mercury_gravity_init("kernels/HgM009.sha");
+        int grav_status = mercury_gravity_init(pipeline::project_paths::kMercuryGravityFile);
 
         if (grav_status <= 0) {
             std::cerr << "Ошибка загрузки коэффициентов HgM009.sha (код "
@@ -149,9 +149,9 @@ namespace pipeline {
             if (dv > max_dv) max_dv = dv;
 
             /* Записываем все данные в одну строку */
-            fprintf(fout, "%.12f  %.6e  %.6e  "
-                        "%.6e  %.6e  %.6e  %.6e  %.6e  %.6e  "
-                        "%.6e  %.6e  %.6e  %.6e  %.6e  %.6e\n",
+        fprintf(fout, "%.12f  %.15e  %.15e  "
+                    "%.15e  %.15e  %.15e  %.15e  %.15e  %.15e  "
+                    "%.15e  %.15e  %.15e  %.15e  %.15e  %.15e\n",
                     (t_sec - et0_sec) / 3600.0, dr, dv * 1000.0,
                     model_rel_km[0], model_rel_km[1], model_rel_km[2], // Модель x,y,z
                     model_rel_km[3], model_rel_km[4], model_rel_km[5], // Модель vx,vy,vz

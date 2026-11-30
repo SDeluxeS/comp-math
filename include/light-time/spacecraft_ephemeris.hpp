@@ -1,8 +1,8 @@
 #pragma once
 
 #include "cubic_spline.hpp"
+#include "include/astro_types.hpp"
 #include "spice.hpp"
-#include "astro_types.hpp"
 #include <array>
 #include <string>
 
@@ -21,12 +21,11 @@ public:
                         int centerNaif,
                         double positionScale = 1.0);
 
-    std::array<double, 3> relativePosition(double tdbSeconds) const;
-
     std::array<double, 3> barycentricPosition(double tdbSeconds,
                                const Spice& spice) const;
 
 private:
+    std::array<double, 3> relativePosition(double tdbSeconds) const;
     int centerNaif_{};
 
     CubicSpline x_;

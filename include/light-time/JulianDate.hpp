@@ -58,8 +58,8 @@ public:
     }
 
 
-    double daysSinceJulianDate(double otherJd) const {
-        return to_double(jd_ - dd_real(otherJd));
+    double secondsSince(const JulianDate& other) const {
+        return to_double((jd_ - other.jd_) * dd_real(86400.0));
     }
 
     // MJD минус заданная эпоха MJD.

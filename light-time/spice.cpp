@@ -1,6 +1,6 @@
 #include "spice.hpp"
 
-#include <SpiceUsr.h>
+#include <spice/SpiceUsr.h>
 
 #include <cmath>
 #include <stdexcept>

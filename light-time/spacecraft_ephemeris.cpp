@@ -1,8 +1,7 @@
 #include "include/light-time/spacecraft_ephemeris.hpp"
+#include "include/light-time/number_parser.hpp"
 
-#include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -10,22 +9,6 @@
 #include <vector>
 
 namespace lt {
-
-namespace {
-
-bool parseNumber(std::string token, double& value) {
-    std::replace(token.begin(), token.end(), 'D', 'E');
-    std::replace(token.begin(), token.end(), 'd', 'E');
-
-    char* end = nullptr;
-    value = std::strtod(token.c_str(), &end);
-
-    return end != token.c_str() &&
-           *end == '\0' &&
-           std::isfinite(value);
-}
-
-}
 
 SpacecraftEphemeris::SpacecraftEphemeris(
     const std::string& fileName,
@@ -44,9 +27,6 @@ SpacecraftEphemeris::SpacecraftEphemeris(
             "Cannot open spacecraft ephemeris: " + fileName);
     }
 
-    // orbit_diff.txt stores time as hours since the RK integration epoch.
-    // The first part writes this epoch into the header as
-    //   # Epoch_TDB_JD=2455646.830000000000
     double epochTdbJd = 0.0;
     bool hasEpoch = false;
     bool formatDetected = false;
@@ -64,7 +44,7 @@ SpacecraftEphemeris::SpacecraftEphemeris(
         ++lineNumber;
 
         const std::string epochKey = "Epoch_TDB_JD=";
-        const int epochPos = line.find(epochKey);
+        const std::size_t epochPos = line.find(epochKey);
         if (epochPos != std::string::npos) {
             const std::string epochText =
                 line.substr(epochPos + epochKey.size());
@@ -79,7 +59,6 @@ SpacecraftEphemeris::SpacecraftEphemeris(
             continue;
         }
 
-        // Strip comments and accept both whitespace- and comma-separated rows.
         const auto comment = line.find('#');
         if (comment != std::string::npos) {
             line.erase(comment);
@@ -98,7 +77,7 @@ SpacecraftEphemeris::SpacecraftEphemeris(
 
         while (row >> token) {
             double value = 0.0;
-            if (!parseNumber(token, value)) {
+            if (!parseFiniteNumber(token, value)) {
                 invalidToken = true;
                 break;
             }

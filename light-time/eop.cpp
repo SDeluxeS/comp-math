@@ -1,8 +1,7 @@
 #include "include/light-time/eop.hpp"
+#include "include/light-time/number_parser.hpp"
 
-#include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -11,21 +10,6 @@
 
 namespace lt {
 
-namespace {
-
-bool parseNumber(std::string token, double& value) {
-    std::replace(token.begin(), token.end(), 'D', 'E');
-    std::replace(token.begin(), token.end(), 'd', 'E');
-
-    char* end = nullptr;
-    value = std::strtod(token.c_str(), &end);
-
-    return end != token.c_str() &&
-           *end == '\0' &&
-           std::isfinite(value);
-}
-
-} // namespace
 
 EopTable::EopTable(const std::string& fileName) {
     std::ifstream input(fileName);
@@ -55,7 +39,7 @@ EopTable::EopTable(const std::string& fileName) {
 
         while (row >> token) {
             double value = 0.0;
-            if (parseNumber(token, value)) {
+            if (parseFiniteNumber(token, value)) {
                 values.push_back(value);
             }
         }
@@ -77,7 +61,7 @@ EopTable::EopTable(const std::string& fileName) {
             "EOP file must contain at least two data rows");
     }
 
-    for (int i = 1; i < mjdTai.size(); ++i) {
+    for (std::size_t i = 1; i < mjdTai.size(); ++i) {
         if (!(mjdTai[i] > mjdTai[i - 1])) {
             throw std::runtime_error(
                 "EOP MJD values must be strictly increasing");
@@ -95,7 +79,7 @@ EopTable::EopTable(const std::string& fileName) {
         x.push_back(mjd - mjdOrigin_);
     }
 
-    for (int i = 0; i < splines_.size(); ++i) {
+    for (std::size_t i = 0; i < splines_.size(); ++i) {
         splines_[i].reset(x, columns[i]);
     }
 }

@@ -1,14 +1,12 @@
 #include "include/pipeline/lt_runner.hpp"
-#include "include/light-time/eop.hpp"
 #include "include/light-time/light_time.hpp"
-#include "include/light-time/spacecraft_ephemeris.hpp"
-#include "include/spice.hpp"
+#include "include/light-time/model_context.hpp"
 #include <fstream>
-#include "include/light-time/stations.hpp"
-#include "include/light-time/time_scales.hpp"
 
+#include <cmath>
 #include <iomanip>
-#include <iomanip>
+#include <sstream>
+#include <vector>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -28,34 +26,23 @@ int runLightTime(
     const std::string& outputFile
 ) {
     try {
-        lt::Spice spice(metaKernel);
-        lt::TimeScales timeScales(spice);
-        lt::EopTable eop(eopFile);
-
-        const lt::StationCatalog stations =
-            lt::StationCatalog::load(stationFile);
-
-        const lt::SpacecraftEphemeris spacecraft(
+        lt::LightTimeContext model(
+            metaKernel,
+            eopFile,
+            stationFile,
             spacecraftFile,
             spacecraftCenterNaif,
-            spacecraftPositionScale
-        );
-
-        const lt::StationTransformer stationTransformer(
-            spice, timeScales, eop
-        );
-
-        const lt::LightTimeSolver solver(
-            spice, spacecraft, stationTransformer
-        );
+            spacecraftPositionScale);
 
         std::cout << "Выполняется расчёт Light-Time...\n";
 
+        const lt::JulianDate receiveTdb =
+            lt::JulianDate::fromJ2000Seconds(t3TdbSeconds);
         const lt::RoundTripResult result =
-            solver.solveRoundTrip(
-                t3TdbSeconds,
-                stations.at(txStationId),
-                stations.at(rxStationId)
+            model.solver().solveRoundTrip(
+                receiveTdb,
+                model.stations().at(txStationId),
+                model.stations().at(rxStationId)
         );
 
         auto printResult = [&](std::ostream& out) {
@@ -63,11 +50,11 @@ int runLightTime(
             out << "Times are TDB seconds from J2000\n\n";
 
             out << "t1 (transmit)   = "
-                    << result.up.emissionTdbSec << '\n';
+                    << result.transmitTdb.secondsFromJ2000() << '\n';
             out << "t2 (spacecraft) = "
-                    << result.down.emissionTdbSec << '\n';
+                    << result.bounceTdb.secondsFromJ2000() << '\n';
             out << "t3 (receive)    = "
-                    << t3TdbSeconds << "\n\n";
+                    << result.receiveTdb.secondsFromJ2000() << "\n\n";
 
             out << "Uplink geometric = "
                     << result.up.geometricSec << " s\n";
@@ -92,7 +79,7 @@ int runLightTime(
                     << result.down.iterations << "\n\n";
 
             out << "Round-trip total = "
-                    << result.up.totalSec + result.down.totalSec
+                    << result.roundTripLightTimeSec()
                     << " s\n";
         };           
 
@@ -255,52 +242,33 @@ int compareWithReference(
         // Инициализируем все необходимые компоненты один раз.
         std::cout << "Инициализация SPICE и компонентов модели...\n";
 
-        lt::Spice spice(metaKernel);
-        lt::TimeScales timeScales(spice);
-        lt::EopTable eop(eopFile);
-
-        const lt::StationCatalog stations =
-            lt::StationCatalog::load(stationFile);
-
-        const lt::SpacecraftEphemeris spacecraft(
+        lt::LightTimeContext model(
+            metaKernel,
+            eopFile,
+            stationFile,
             spacecraftFile,
             spacecraftCenterNaif,
-            spacecraftPositionScale
-        );
-
-        const lt::StationTransformer stationTransformer(
-            spice, timeScales, eop
-        );
-
-        const lt::LightTimeSolver solver(
-            spice, spacecraft, stationTransformer
-        );
+            spacecraftPositionScale);
 
         // Переменные для хранения максимальных расхождений.
         MaxDifference maxDownlink;
         MaxDifference maxUplink;
         MaxDifference maxT1;
 
-        int processedRecords = 0;
+        std::size_t processedRecords = 0;
 
         // Обрабатываем каждую строку референса.
         for (const ReferenceRecord& record : records) {
 
-            // Референсный t3 задан в JD TDB.
-            // Переводим его в секунды относительно J2000.
             const lt::JulianDate referenceT3 =
                 lt::JulianDate::fromJulianDate(record.t3Jd);
 
-            const double t3TdbSeconds = referenceT3.secondsFromJ2000();
-
             // Станция берётся из столбца DSN.
-            const std::string stationId = std::to_string(record.dsn);
-
             const lt::RoundTripResult result =
-                solver.solveRoundTrip(
-                    t3TdbSeconds,
-                    stations.at(stationId),
-                    stations.at(stationId)
+                model.solver().solveRoundTrip(
+                    referenceT3,
+                    model.stations().at(record.dsn),
+                    model.stations().at(record.dsn)
                 );
 
             // Сравниваем время распространения сигнала.
@@ -320,18 +288,12 @@ int compareWithReference(
                 record.dsn
             );
 
-            // Сравниваем момент отправки сигнала t1.
-            // Сначала преобразуем расчётное t1 в JulianDate,
-            // затем вычисляем разность через dd_real.
-
-            const lt::JulianDate calculatedT1 =
-                lt::JulianDate::fromJ2000Seconds(result.up.emissionTdbSec);
 
             const lt::JulianDate referenceT1 =
                 lt::JulianDate::fromJulianDate(record.t1Jd);
 
             const double t1DiffSec =
-                std::abs(calculatedT1.daysSince(referenceT1) * 86400.0);
+                std::abs(result.transmitTdb.secondsSince(referenceT1));
 
             if (t1DiffSec > maxT1.differenceSec) {
                 maxT1.differenceSec = t1DiffSec;
@@ -342,7 +304,7 @@ int compareWithReference(
                     referenceT1.secondsFromJ2000();
 
                 maxT1.calculatedValue =
-                    calculatedT1.secondsFromJ2000();
+                    result.transmitTdb.secondsFromJ2000();
             }
 
             ++processedRecords;
@@ -360,7 +322,6 @@ int compareWithReference(
 
         std::cout << "\n\n";
 
-        // 7. Выводим итоговые максимальные расхождения.
         std::cout << std::setprecision(15);
 
         std::cout << "========================================\n";
