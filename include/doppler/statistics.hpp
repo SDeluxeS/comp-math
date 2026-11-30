@@ -4,6 +4,8 @@
 
 #include <cstddef>
 #include <iosfwd>
+#include <utility>
+#include <vector>
 
 namespace doppler {
 
@@ -14,17 +16,11 @@ public:
 
 private:
     double sumResidual_{};
+    double sumAbsoluteResidual_{};
     double maxAbsoluteResidual_{};
     std::size_t processed_{};
 
-    double sumWithoutAnomaly_{};
-    double maxWithoutAnomaly_{};
-    std::size_t processedWithoutAnomaly_{};
-
-    bool anomalyProcessed_{};
-    double anomalyObservedHz_{};
-    double anomalyModelHz_{};
-    double anomalyAbsoluteResidualHz_{};
+    std::vector<std::pair<double, std::size_t>> residuals_;
 };
 
 } // namespace doppler

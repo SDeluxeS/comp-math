@@ -149,9 +149,9 @@ namespace pipeline {
             if (dv > max_dv) max_dv = dv;
 
             /* Записываем все данные в одну строку */
-            fprintf(fout, "%.12f  %.6e  %.6e  "
-                        "%.6e  %.6e  %.6e  %.6e  %.6e  %.6e  "
-                        "%.6e  %.6e  %.6e  %.6e  %.6e  %.6e\n",
+        fprintf(fout, "%.12f  %.15e  %.15e  "
+                    "%.15e  %.15e  %.15e  %.15e  %.15e  %.15e  "
+                    "%.15e  %.15e  %.15e  %.15e  %.15e  %.15e\n",
                     (t_sec - et0_sec) / 3600.0, dr, dv * 1000.0,
                     model_rel_km[0], model_rel_km[1], model_rel_km[2], // Модель x,y,z
                     model_rel_km[3], model_rel_km[4], model_rel_km[5], // Модель vx,vy,vz
