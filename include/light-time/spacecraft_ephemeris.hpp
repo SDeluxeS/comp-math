@@ -23,6 +23,12 @@ public:
 
     std::array<double, 3> barycentricPosition(double tdbSeconds,
                                const Spice& spice) const;
+    std::array<double, 3> barycentricVelocity(double tdbSeconds,
+                               const Spice& spice) const;
+
+    // Производные относительного положения КА по beta=(r0,v0), km на единицу beta.
+    std::array<double, 18> relativePositionPartials(double tdbSeconds) const;
+    bool hasVariationalPartials() const noexcept { return hasVariationalPartials_; }
 
 private:
     std::array<double, 3> relativePosition(double tdbSeconds) const;
@@ -31,6 +37,8 @@ private:
     CubicSpline x_;
     CubicSpline y_;
     CubicSpline z_;
+    std::array<CubicSpline, 36> phi_;
+    bool hasVariationalPartials_{false};
 };
 
 }
