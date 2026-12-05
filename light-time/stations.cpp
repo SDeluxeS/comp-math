@@ -41,7 +41,7 @@ std::string StationCatalog::normalizeId(const std::string& id) {
 
     for (unsigned char c : id) {
         if (!std::isspace(c)) {
-            key.push_back(static_cast<char>(std::toupper(c)));
+            key.push_back(std::toupper(c));
         }
     }
 

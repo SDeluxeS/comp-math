@@ -8,6 +8,7 @@
 #include "time_scales.hpp"
 
 #include <string>
+#include <array>
 
 namespace lt {
 
@@ -18,6 +19,12 @@ struct RoundTripTaiResult {
     double roundTripLightTimeSec() const noexcept {
         return tdbSolution.roundTripLightTimeSec();
     }
+};
+
+struct RoundTripTaiPartials {
+    RoundTripTaiResult solution;
+    std::array<double, 6> transmitTaiSecPerBeta{};
+    std::array<double, 6> bounceTdbSecPerBeta{};
 };
 
 // Общий набор данных и объектов, необходимых для решения Light-Time.
@@ -44,6 +51,11 @@ public:
     const TimeScales& timeScales() const noexcept { return timeScales_; }
 
     RoundTripTaiResult solveRoundTripTai(
+        const JulianDate& receiveTai,
+        int transmitterDsn,
+        int receiverDsn) const;
+
+    RoundTripTaiPartials solveRoundTripTaiWithPartials(
         const JulianDate& receiveTai,
         int transmitterDsn,
         int receiverDsn) const;

@@ -52,8 +52,9 @@ int runRampedDoppler(
         doppler::DopplerStatistics statistics;
 
         for (std::size_t i = 0; i < observations.size(); ++i) {
-            const doppler::ObservationResult result =
+            const doppler::ObservationLinearization calculation =
                 doppler::calculateObservation(observations[i], context);
+            const doppler::ObservationResult& result = calculation.result;
 
             csvWriter.write(result);
             statistics.add(result);

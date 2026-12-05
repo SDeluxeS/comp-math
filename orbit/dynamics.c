@@ -2,6 +2,7 @@
 #include "spice/SpiceUsr.h"
 #include "include/orbit/mercury_gravity.h"
 #include "include/body_constants.h"
+#include <stddef.h>
 #include "include/astro_types.hpp"
 
 #define AU_KM      149597870.7        /* 1 АЕ в км */
@@ -138,12 +139,14 @@ static void eih_acceleration(const double x_A[3], const double v_A[3],
     }
 }
 
-void rhs(double et_days, const double y[STATE_DIM], double dydt[STATE_DIM]) {
-    double X[N_BODIES][3], V[N_BODIES][3], A[N_BODIES][3];
-    
-    double et_sec = et_days * DAY_SEC;
-    get_body_states(et_sec, X, V, A);
-
+/* Внутренний расчёт первых шести физических производных для rhs(). */
+static void computePhysicalDynamics(double et_days,
+                                 const double y[STATE_DIM],
+                                 double dydt[STATE_DIM],
+                                 const double X[N_BODIES][3],
+                                 const double V[N_BODIES][3],
+                                 const double A[N_BODIES][3],
+                                 const double cached_harmonics[3]) {
     double r_rel[3] = { y[0], y[1], y[2] };
     double v_rel[3] = { y[3], y[4], y[5] };
 
@@ -159,14 +162,17 @@ void rhs(double et_days, const double y[STATE_DIM], double dydt[STATE_DIM]) {
     double a_merc[3];
     eih_acceleration(X[1], V[1], X, V, A, 1, a_merc);
 
-    dydt[0] = v_rel[0];  
-    dydt[1] = v_rel[1];  
+    dydt[0] = v_rel[0];
+    dydt[1] = v_rel[1];
     dydt[2] = v_rel[2];
-    /* Неглавная (гармоническая) часть гравитации Меркурия. */
+
     double a_harmonics_j2000[3] = {0.0, 0.0, 0.0};
-    if (!mercury_gravity_acceleration(et_days, r_rel,
-                                      a_harmonics_j2000)) {
-        /* Initialization is checked in main before integration. */
+    if (cached_harmonics != NULL) {
+        a_harmonics_j2000[0] = cached_harmonics[0];
+        a_harmonics_j2000[1] = cached_harmonics[1];
+        a_harmonics_j2000[2] = cached_harmonics[2];
+    } else if (!mercury_gravity_acceleration(et_days, r_rel,
+                                            a_harmonics_j2000)) {
         a_harmonics_j2000[0] = 0.0;
         a_harmonics_j2000[1] = 0.0;
         a_harmonics_j2000[2] = 0.0;
@@ -175,4 +181,58 @@ void rhs(double et_days, const double y[STATE_DIM], double dydt[STATE_DIM]) {
     dydt[3] = a_msg[0] - a_merc[0] + a_harmonics_j2000[0];
     dydt[4] = a_msg[1] - a_merc[1] + a_harmonics_j2000[1];
     dydt[5] = a_msg[2] - a_merc[2] + a_harmonics_j2000[2];
+}
+
+void rhs(double et_days,
+         const double y[AUGMENTED_STATE_DIM],
+         double dydt[AUGMENTED_STATE_DIM]) {
+    double X[N_BODIES][3], V[N_BODIES][3], A[N_BODIES][3];
+    get_body_states(et_days * DAY_SEC, X, V, A);
+
+    /* Первые шесть компонент — обычные уравнения движения. */
+    double baseHarmonics[3] = {0.0, 0.0, 0.0};
+    mercury_gravity_acceleration(et_days, y, baseHarmonics);
+    computePhysicalDynamics(et_days, y, dydt, X, V, A, baseHarmonics);
+
+    double jacobian[STATE_DIM][STATE_DIM];
+    const double positionStep = 1.0e-8; /* AU */
+    const double velocityStep = 1.0e-8; /* AU/day */
+
+    for (int column = 0; column < STATE_DIM; ++column) {
+        double plusState[STATE_DIM];
+        double minusState[STATE_DIM];
+        double plusDerivative[STATE_DIM];
+        double minusDerivative[STATE_DIM];
+
+        for (int k = 0; k < STATE_DIM; ++k) {
+            plusState[k] = y[k];
+            minusState[k] = y[k];
+        }
+
+        const double step = (column < 3) ? positionStep : velocityStep;
+        plusState[column] += step;
+        minusState[column] -= step;
+
+        const double* cachedHarmonics = (column >= 3) ? baseHarmonics : NULL;
+        computePhysicalDynamics(et_days, plusState, plusDerivative,
+                            X, V, A, cachedHarmonics);
+        computePhysicalDynamics(et_days, minusState, minusDerivative,
+                            X, V, A, cachedHarmonics);
+
+        for (int row = 0; row < STATE_DIM; ++row) {
+            jacobian[row][column] =
+                (plusDerivative[row] - minusDerivative[row]) / (2.0 * step);
+        }
+    }
+
+    for (int row = 0; row < STATE_DIM; ++row) {
+        for (int column = 0; column < STATE_DIM; ++column) {
+            double sum = 0.0;
+            for (int k = 0; k < STATE_DIM; ++k) {
+                const int phiIndex = STATE_DIM + k * STATE_DIM + column;
+                sum += jacobian[row][k] * y[phiIndex];
+            }
+            dydt[STATE_DIM + row * STATE_DIM + column] = sum;
+        }
+    }
 }

@@ -41,7 +41,7 @@ void printMetricsBlock(
     }
 
     const std::size_t processed = signedResiduals.size();
-    const double count = static_cast<double>(processed);
+    const double count = processed;
 
     output << "\n" << title << ":\n";
     output << "Количество: " << processed << '\n';
@@ -56,11 +56,11 @@ void printMetricsBlock(
     output << "\n"
            << "|OBS - MODEL| <= 1 Hz: " << withinOneHz << " / "
            << processed << " ("
-           << 100.0 * static_cast<double>(withinOneHz) / count
+           << 100.0 * withinOneHz / count
            << " %)\n"
            << "|OBS - MODEL| <= 2 Hz: " << withinTwoHz << " / "
            << processed << " ("
-           << 100.0 * static_cast<double>(withinTwoHz) / count
+           << 100.0 * withinTwoHz / count
            << " %)\n";
 }
 

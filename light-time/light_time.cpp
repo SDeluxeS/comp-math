@@ -315,4 +315,218 @@ RoundTripResult LightTimeSolver::solveRoundTrip(
     };
 }
 
+
+RoundTripPartials LightTimeSolver::differentiateRoundTrip(
+    const RoundTripResult& solution,
+    const Station& transmitter,
+    const Station& receiver) const {
+    if (!spacecraft_.hasVariationalPartials()) {
+        throw std::runtime_error(
+            "Light-Time partials require an orbit file with integrated Phi columns");
+    }
+
+    struct LegGradient {
+        std::array<double, 3> positionA{};
+        std::array<double, 3> positionB{};
+        double timeA{};
+        double timeB{};
+    };
+
+    const auto differentiateLeg = [this](
+        double tA, const std::array<double, 3>& rA,
+        double tB, const std::array<double, 3>& rB) {
+        LegGradient gradient;
+
+        std::array<double, 3> endpointDelta{};
+        vsub(rB.data(), rA.data(), endpointDelta.data());
+        const double endpointDistance = vnorm(endpointDelta.data());
+        if (!(endpointDistance > 0.0)) {
+            throw std::runtime_error("Zero endpoint distance in Light-Time derivative");
+        }
+        std::array<double, 3> endpointDirection{};
+        vscale(endpointDelta.data(), 1.0 / endpointDistance,
+               endpointDirection.data());
+
+        // Геометрическая часть L = |rB-rA|/c.
+        for (int axis = 0; axis < 3; ++axis) {
+            gradient.positionA[axis] =
+                -endpointDirection[axis] / cKmPerSec_;
+            gradient.positionB[axis] =
+                endpointDirection[axis] / cKmPerSec_;
+        }
+
+        const auto addBodyGradient = [this, &gradient, tA, tB, &rA, &rB](
+            const Body& body, bool isSun) {
+            const auto bodyStateA = spice_.state(body.naif, tA);
+            const auto bodyStateB = spice_.state(body.naif, tB);
+
+            std::array<double, 3> a{};
+            std::array<double, 3> b{};
+            for (int axis = 0; axis < 3; ++axis) {
+                a[axis] =
+                    rA[axis] - bodyStateA[axis];
+                b[axis] =
+                    rB[axis] - bodyStateB[axis];
+            }
+            std::array<double, 3> bMinusA{};
+            vsub(b.data(), a.data(), bMinusA.data());
+
+            const double r1 = vnorm(a.data());
+            const double r2 = vnorm(b.data());
+            const double r12 = vnorm(bMinusA.data());
+            if (!(r1 > 0.0) || !(r2 > 0.0) || !(r12 > 0.0)) {
+                throw std::runtime_error("Degenerate Shapiro geometry in Light-Time derivative");
+            }
+
+            double denominator = stableSumMinusDistance(a, b, r1, r2, r12);
+            if (isSun) {
+                denominator += (1.0 + gamma_) * body.gmKm3PerSec2 /
+                    (cKmPerSec_ * cKmPerSec_);
+            }
+            if (!(denominator > 0.0) || !std::isfinite(denominator)) {
+                throw std::runtime_error("Invalid Shapiro denominator in Light-Time derivative");
+            }
+            const double numerator = denominator + 2.0 * r12;
+            const double coefficient =
+                (1.0 + gamma_) * body.gmKm3PerSec2 /
+                (cKmPerSec_ * cKmPerSec_ * cKmPerSec_);
+
+            std::array<double, 3> aUnit{};
+            std::array<double, 3> bUnit{};
+            std::array<double, 3> lineUnit{};
+            vscale(a.data(), 1.0 / r1, aUnit.data());
+            vscale(b.data(), 1.0 / r2, bUnit.data());
+            vscale(bMinusA.data(), 1.0 / r12, lineUnit.data());
+
+            double lineAProjection = 0.0;
+            double lineBProjection = 0.0;
+            for (int axis = 0; axis < 3; ++axis) {
+                const double ua = aUnit[axis];
+                const double ub = bUnit[axis];
+                const double u = lineUnit[axis];
+                const double dNumeratorA = ua - u;
+                const double dDenominatorA = ua + u;
+                const double dNumeratorB = ub + u;
+                const double dDenominatorB = ub - u;
+
+                gradient.positionA[axis] +=
+                    coefficient * (dNumeratorA / numerator -
+                                   dDenominatorA / denominator);
+                gradient.positionB[axis] +=
+                    coefficient * (dNumeratorB / numerator -
+                                   dDenominatorB / denominator);
+
+                lineAProjection += u * bodyStateA[axis + 3];
+                lineBProjection += u * bodyStateB[axis + 3];
+            }
+
+            // Явная зависимость Shapiro-delay от времени при фиксированных
+            // положениях концов луча (движение тел, задающих поле задержки).
+            const double r1TimeDerivative =
+                -(aUnit[0] * bodyStateA[3] +
+                  aUnit[1] * bodyStateA[4] +
+                  aUnit[2] * bodyStateA[5]);
+            const double r2TimeDerivative =
+                -(bUnit[0] * bodyStateB[3] +
+                  bUnit[1] * bodyStateB[4] +
+                  bUnit[2] * bodyStateB[5]);
+            const double r12TimeA = lineAProjection;
+            const double r12TimeB = -lineBProjection;
+
+            const double numeratorTimeA = r1TimeDerivative + r12TimeA;
+            const double denominatorTimeA = r1TimeDerivative - r12TimeA;
+            const double numeratorTimeB = r2TimeDerivative + r12TimeB;
+            const double denominatorTimeB = r2TimeDerivative - r12TimeB;
+
+            gradient.timeA += coefficient * (
+                numeratorTimeA / numerator - denominatorTimeA / denominator);
+            gradient.timeB += coefficient * (
+                numeratorTimeB / numerator - denominatorTimeB / denominator);
+        };
+
+        addBodyGradient(sun_, true);
+        for (const Body& body : otherBodies_) {
+            addBodyGradient(body, false);
+        }
+        return gradient;
+    };
+
+    const double t1 = solution.transmitTdb.secondsFromJ2000();
+    const double t2 = solution.bounceTdb.secondsFromJ2000();
+    const double t3 = solution.receiveTdb.secondsFromJ2000();
+
+    const auto r2 = spacecraft_.barycentricPosition(t2, spice_);
+    const auto v2 = spacecraft_.barycentricVelocity(t2, spice_);
+    const auto r3 = stationTransformer_.barycentric(receiver, t3);
+    const auto downGradient = differentiateLeg(t2, r2, t3, r3);
+    const auto spacecraftPartials = spacecraft_.relativePositionPartials(t2);
+
+    const double downDenominator =
+        1.0 + downGradient.timeA +
+        downGradient.positionA[0] * v2[0] +
+        downGradient.positionA[1] * v2[1] +
+        downGradient.positionA[2] * v2[2];
+    if (!std::isfinite(downDenominator) ||
+        std::abs(downDenominator) < 1.0e-12) {
+        throw std::runtime_error("Singular downlink Light-Time partial denominator");
+    }
+
+    RoundTripPartials result;
+    for (int parameter = 0; parameter < 6; ++parameter) {
+        const double directPositionPartial =
+            downGradient.positionA[0] * spacecraftPartials[parameter] +
+            downGradient.positionA[1] * spacecraftPartials[6 + parameter] +
+            downGradient.positionA[2] * spacecraftPartials[12 + parameter];
+        result.bounceTdbSecPerBeta[parameter] =
+            -directPositionPartial / downDenominator;
+    }
+
+    const auto r1 = stationTransformer_.barycentric(transmitter, t1);
+    const auto r2ForUp = spacecraft_.barycentricPosition(t2, spice_);
+    const auto upGradient = differentiateLeg(t1, r1, t2, r2ForUp);
+
+    constexpr double stationVelocityStepSec = 0.5;
+    const auto stationBefore = stationTransformer_.barycentric(
+        transmitter, t1 - stationVelocityStepSec);
+    const auto stationAfter = stationTransformer_.barycentric(
+        transmitter, t1 + stationVelocityStepSec);
+    const std::array<double, 3> transmitterVelocity = {
+        (stationAfter[0] - stationBefore[0]) /
+            (2.0 * stationVelocityStepSec),
+        (stationAfter[1] - stationBefore[1]) /
+            (2.0 * stationVelocityStepSec),
+        (stationAfter[2] - stationBefore[2]) /
+            (2.0 * stationVelocityStepSec)
+    };
+
+    const double upDenominator =
+        1.0 + upGradient.timeA +
+        upGradient.positionA[0] * transmitterVelocity[0] +
+        upGradient.positionA[1] * transmitterVelocity[1] +
+        upGradient.positionA[2] * transmitterVelocity[2];
+    if (!std::isfinite(upDenominator) ||
+        std::abs(upDenominator) < 1.0e-12) {
+        throw std::runtime_error("Singular uplink Light-Time partial denominator");
+    }
+
+    const double factorBounce =
+        1.0 - upGradient.timeB -
+        upGradient.positionB[0] * v2[0] -
+        upGradient.positionB[1] * v2[1] -
+        upGradient.positionB[2] * v2[2];
+
+    for (int parameter = 0; parameter < 6; ++parameter) {
+        const double directPositionPartial =
+            upGradient.positionB[0] * spacecraftPartials[parameter] +
+            upGradient.positionB[1] * spacecraftPartials[6 + parameter] +
+            upGradient.positionB[2] * spacecraftPartials[12 + parameter];
+        result.transmitTdbSecPerBeta[parameter] =
+            (factorBounce *
+                 result.bounceTdbSecPerBeta[parameter] -
+             directPositionPartial) / upDenominator;
+    }
+
+    return result;
+}
+
 } // namespace lt
