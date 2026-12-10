@@ -271,6 +271,8 @@ static void computePhysicalDynamics(
     const double y[STATE_DIM],
     double dydt[STATE_DIM],
     const double X[N_BODIES][3],
+    const double V[N_BODIES][3],
+    const double A[N_BODIES][3],
     const double cached_harmonics[3]
 ) {
     double r_rel[3] = { y[0], y[1], y[2] };
@@ -349,7 +351,7 @@ void rhs(double et_days, const double y[AUGMENTED_STATE_DIM], double dydt[AUGMEN
     double baseHarmonics[3] = { 0.0, 0.0, 0.0 };
 
     mercury_gravity_acceleration(et_days, y, baseHarmonics);
-    computePhysicalDynamics(et_days, y, dydt, X, baseHarmonics);
+    computePhysicalDynamics(et_days, y, dydt, X, V, A, baseHarmonics);
 
     // Якобиан
     double jacobian[STATE_DIM][STATE_DIM];
