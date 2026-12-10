@@ -4,40 +4,78 @@
 #include "doppler/ramp_integrator.hpp"
 
 #include <cmath>
+#include <algorithm>
+#include <array>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
 namespace doppler {
 
-ObservationResult calculateObservation(
+namespace {
+
+double rampFrequencyAt(const std::vector<Ramp>& ramps,
+                       int dsnId,
+                       const lt::JulianDate& timeTai,
+                       bool leftLimit) {
+    constexpr double toleranceSec = 1.0e-8;
+    const Ramp* selectedRamp = nullptr;
+    double bestEndpointDistance = std::numeric_limits<double>::infinity();
+
+    for (const Ramp& ramp : ramps) {
+        if (ramp.dsnId != dsnId) {
+            continue;
+        }
+        const double sinceStart = timeTai.secondsSince(ramp.startTai);
+        const double untilEnd = ramp.endTai.secondsSince(timeTai);
+        if (sinceStart >= -toleranceSec && untilEnd >= -toleranceSec) {
+            const double endpointDistance = leftLimit
+                ? std::max(0.0, untilEnd)
+                : std::max(0.0, sinceStart);
+            if (endpointDistance < bestEndpointDistance) {
+                selectedRamp = &ramp;
+                bestEndpointDistance = endpointDistance;
+            }
+        }
+    }
+
+    if (selectedRamp == nullptr) {
+        throw std::runtime_error(
+            "Ramp-таблица не определяет частоту на границе передачи");
+    }
+
+    const double elapsed = std::max(
+        0.0, timeTai.secondsSince(selectedRamp->startTai));
+    return selectedRamp->startFrequencyHz +
+           selectedRamp->rateHzPerSec * elapsed;
+}
+
+} // namespace
+
+ObservationLinearization calculateObservation(
     const Observation& observation,
     const CalculationContext& context) {
     const double halfCountTime = observation.countTimeSec / 2.0;
-
-    // Момент наблюдения является серединой интервала приёма.
     const lt::JulianDate t3StartTai =
         observation.timeTagTai.addSeconds(-halfCountTime);
     const lt::JulianDate t3EndTai =
         observation.timeTagTai.addSeconds(halfCountTime);
 
-    // Границы интервала передачи определяются по двум Light-Time решениям.
-    const lt::RoundTripTaiResult startSolution =
-        context.lightTime.solveRoundTripTai(
+    const lt::RoundTripTaiPartials start =
+        context.lightTime.solveRoundTripTaiWithPartials(
             t3StartTai,
             observation.transmitterDsn,
             observation.receiverDsn);
-    const lt::RoundTripTaiResult endSolution =
-        context.lightTime.solveRoundTripTai(
+    const lt::RoundTripTaiPartials end =
+        context.lightTime.solveRoundTripTaiWithPartials(
             t3EndTai,
             observation.transmitterDsn,
             observation.receiverDsn);
 
-    const lt::JulianDate& t1StartTai = startSolution.transmitTai;
-    const lt::JulianDate& t1EndTai = endSolution.transmitTai;
-    const double rhoStartSec = startSolution.roundTripLightTimeSec();
-    const double rhoEndSec = endSolution.roundTripLightTimeSec();
-
-    // Уравнение (13-51)
+    const lt::JulianDate& t1StartTai = start.solution.transmitTai;
+    const lt::JulianDate& t1EndTai = end.solution.transmitTai;
+    const double rhoStartSec = start.solution.roundTripLightTimeSec();
+    const double rhoEndSec = end.solution.roundTripLightTimeSec();
     const double transmissionWidthSec =
         observation.countTimeSec - (rhoEndSec - rhoStartSec);
     const double endpointWidthSec = t1EndTai.secondsSince(t1StartTai);
@@ -73,7 +111,27 @@ ObservationResult calculateObservation(
         observation.countTimeSec,
         integration.integralCycles);
 
-    return {
+    const double frequencyAtStart = rampFrequencyAt(
+        stationRamps->second, observation.transmitterDsn, t1StartTai, false);
+    const double frequencyAtEnd = rampFrequencyAt(
+        stationRamps->second, observation.transmitterDsn, t1EndTai, true);
+
+    // Из (13-59): dI/dbeta = f_T(t1e)*dt1e/dbeta - f_T(t1s)*dt1s/dbeta.
+    std::array<double, 6> residualPartials{};
+    for (std::size_t parameter = 0; parameter < residualPartials.size(); ++parameter) {
+        const double integralPartial =
+            frequencyAtEnd * end.transmitTaiSecPerBeta[parameter] -
+            frequencyAtStart * start.transmitTaiSecPerBeta[parameter];
+        residualPartials[parameter] =
+            (kM2 / observation.countTimeSec) * integralPartial;
+        if (!std::isfinite(residualPartials[parameter])) {
+            throw std::runtime_error(
+                "Неконечная производная доплеровской невязки в строке obs " +
+                std::to_string(observation.lineNumber));
+        }
+    }
+
+    ObservationResult result{
         observation,
         t3StartTai,
         t3EndTai,
@@ -86,6 +144,7 @@ ObservationResult calculateObservation(
         modelHz,
         observedHz
     };
+    return {result, residualPartials};
 }
 
 } // namespace doppler
