@@ -332,22 +332,28 @@ RoundTripPartials LightTimeSolver::differentiateRoundTrip(
         double timeB{};
     };
 
+    // Нахождение частных производных L по ее аргументам 
+    // (L(tA, rA, tB, rB) - время распространения света от точки A (в момент tA) к B (момент tB))
+    // (ф-ия legEquation)
     const auto differentiateLeg = [this](
         double tA, const std::array<double, 3>& rA,
         double tB, const std::array<double, 3>& rB) {
         LegGradient gradient;
 
+        // Вектор от A к B и его длина.
         std::array<double, 3> endpointDelta{};
         vsub(rB.data(), rA.data(), endpointDelta.data());
         const double endpointDistance = vnorm(endpointDelta.data());
         if (!(endpointDistance > 0.0)) {
             throw std::runtime_error("Zero endpoint distance in Light-Time derivative");
         }
+
+        // Единичный вектор от A к B.
         std::array<double, 3> endpointDirection{};
         vscale(endpointDelta.data(), 1.0 / endpointDistance,
                endpointDirection.data());
 
-        // Геометрическая часть L = |rB-rA|/c.
+        // Геометрическая часть L = |rB-rA|/c => dL/drA = -u/c, dL/drB = u/c
         for (int axis = 0; axis < 3; ++axis) {
             gradient.positionA[axis] =
                 -endpointDirection[axis] / cKmPerSec_;
@@ -355,19 +361,22 @@ RoundTripPartials LightTimeSolver::differentiateRoundTrip(
                 endpointDirection[axis] / cKmPerSec_;
         }
 
+        /**
+         * // Вклад Шапиро для каждого тела
         const auto addBodyGradient = [this, &gradient, tA, tB, &rA, &rB](
             const Body& body, bool isSun) {
             const auto bodyStateA = spice_.state(body.naif, tA);
             const auto bodyStateB = spice_.state(body.naif, tB);
 
+            // Векторы от тела к концам луча и их длины
             std::array<double, 3> a{};
             std::array<double, 3> b{};
+
             for (int axis = 0; axis < 3; ++axis) {
-                a[axis] =
-                    rA[axis] - bodyStateA[axis];
-                b[axis] =
-                    rB[axis] - bodyStateB[axis];
+                a[axis] = rA[axis] - bodyStateA[axis];
+                b[axis] = rB[axis] - bodyStateB[axis];
             }
+
             std::array<double, 3> bMinusA{};
             vsub(b.data(), a.data(), bMinusA.data());
 
@@ -391,6 +400,7 @@ RoundTripPartials LightTimeSolver::differentiateRoundTrip(
                 (1.0 + gamma_) * body.gmKm3PerSec2 /
                 (cKmPerSec_ * cKmPerSec_ * cKmPerSec_);
 
+            // Единичные векторы a, b и b-a
             std::array<double, 3> aUnit{};
             std::array<double, 3> bUnit{};
             std::array<double, 3> lineUnit{};
@@ -398,6 +408,8 @@ RoundTripPartials LightTimeSolver::differentiateRoundTrip(
             vscale(b.data(), 1.0 / r2, bUnit.data());
             vscale(bMinusA.data(), 1.0 / r12, lineUnit.data());
 
+
+            // Вычисление частных производных по положению концов луча
             double lineAProjection = 0.0;
             double lineBProjection = 0.0;
             for (int axis = 0; axis < 3; ++axis) {
@@ -409,6 +421,9 @@ RoundTripPartials LightTimeSolver::differentiateRoundTrip(
                 const double dNumeratorB = ub + u;
                 const double dDenominatorB = ub - u;
 
+                // L = coefficient * (ln(numerator) - ln(denominator))
+                // => dL/drC = coefficient * (dNumeratorC/numerator - dDenominatorC/denominator)
+                // C in {A, B}
                 gradient.positionA[axis] +=
                     coefficient * (dNumeratorA / numerator -
                                    dDenominatorA / denominator);
@@ -420,8 +435,7 @@ RoundTripPartials LightTimeSolver::differentiateRoundTrip(
                 lineBProjection += u * bodyStateB[axis + 3];
             }
 
-            // Явная зависимость Shapiro-delay от времени при фиксированных
-            // положениях концов луча (движение тел, задающих поле задержки).
+            // Вычисление частных производных по времени концов луча
             const double r1TimeDerivative =
                 -(aUnit[0] * bodyStateA[3] +
                   aUnit[1] * bodyStateA[4] +
@@ -430,9 +444,12 @@ RoundTripPartials LightTimeSolver::differentiateRoundTrip(
                 -(bUnit[0] * bodyStateB[3] +
                   bUnit[1] * bodyStateB[4] +
                   bUnit[2] * bodyStateB[5]);
+
+            // Производные r12 по времени концов луча
             const double r12TimeA = lineAProjection;
             const double r12TimeB = -lineBProjection;
 
+            // Вычисление dL/dtC, C in {A, B} аналогично dL/drC
             const double numeratorTimeA = r1TimeDerivative + r12TimeA;
             const double denominatorTimeA = r1TimeDerivative - r12TimeA;
             const double numeratorTimeB = r2TimeDerivative + r12TimeB;
@@ -447,7 +464,7 @@ RoundTripPartials LightTimeSolver::differentiateRoundTrip(
         addBodyGradient(sun_, true);
         for (const Body& body : otherBodies_) {
             addBodyGradient(body, false);
-        }
+        }*/
         return gradient;
     };
 
@@ -458,9 +475,16 @@ RoundTripPartials LightTimeSolver::differentiateRoundTrip(
     const auto r2 = spacecraft_.barycentricPosition(t2, spice_);
     const auto v2 = spacecraft_.barycentricVelocity(t2, spice_);
     const auto r3 = stationTransformer_.barycentric(receiver, t3);
+
+    // Нахождение dt2/dbeta = (dt2/dbetaj)j=0...5
+    // t2 + L(t2, r2, t3, r3) = t3 =>
+    // dt2/dbetaj + dL/dt2*dt2/dbetaj + dL/dr2*(v2*dt2/dbetaj + dr2/dbetaj) = 0
+    // => dt2/dbetaj = -dL/dr2*dr2/dbetaj / (1 + dL/dt2 + dL/dr2*v2)
+
     const auto downGradient = differentiateLeg(t2, r2, t3, r3);
     const auto spacecraftPartials = spacecraft_.relativePositionPartials(t2);
 
+    // (1 + dL/dt2 + dL/dr2*v2)
     const double downDenominator =
         1.0 + downGradient.timeA +
         downGradient.positionA[0] * v2[0] +
@@ -473,6 +497,7 @@ RoundTripPartials LightTimeSolver::differentiateRoundTrip(
 
     RoundTripPartials result;
     for (int parameter = 0; parameter < 6; ++parameter) {
+        // dL/dr2*dr2/dbetaj
         const double directPositionPartial =
             downGradient.positionA[0] * spacecraftPartials[parameter] +
             downGradient.positionA[1] * spacecraftPartials[6 + parameter] +
@@ -481,10 +506,12 @@ RoundTripPartials LightTimeSolver::differentiateRoundTrip(
             -directPositionPartial / downDenominator;
     }
 
+    // Нахождение dt1/dbeta
     const auto r1 = stationTransformer_.barycentric(transmitter, t1);
-    const auto r2ForUp = spacecraft_.barycentricPosition(t2, spice_);
+    const auto r2ForUp = spacecraft_.barycentricPosition(t2, spice_);    
     const auto upGradient = differentiateLeg(t1, r1, t2, r2ForUp);
 
+    // Нахождение скорости станции через центральную разность
     constexpr double stationVelocityStepSec = 0.5;
     const auto stationBefore = stationTransformer_.barycentric(
         transmitter, t1 - stationVelocityStepSec);

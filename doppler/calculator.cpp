@@ -116,7 +116,7 @@ ObservationLinearization calculateObservation(
     const double frequencyAtEnd = rampFrequencyAt(
         stationRamps->second, observation.transmitterDsn, t1EndTai, true);
 
-    // Из (13-59): dI/dq = f_T(t1e)*dt1e/dq - f_T(t1s)*dt1s/dq.
+    // Из (13-59): dI/dbeta = f_T(t1e)*dt1e/dbeta - f_T(t1s)*dt1s/dbeta.
     std::array<double, 6> residualPartials{};
     for (std::size_t parameter = 0; parameter < residualPartials.size(); ++parameter) {
         const double integralPartial =

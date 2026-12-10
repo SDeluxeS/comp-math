@@ -12,7 +12,7 @@
 /* Скорость света в АЕ/сутки */
 #define C_LIGHT    173.1446326846663
 
-const char *BODY_NAMES[N_BODIES] = {
+const char* BODY_NAMES[N_BODIES] = {
     "SUN", "MERCURY", "VENUS", "EARTH", "MARS BARYCENTER",
     "JUPITER BARYCENTER", "SATURN BARYCENTER", "MOON",
     "URANUS BARYCENTER", "NEPTUNE BARYCENTER", "PLUTO BARYCENTER"
@@ -31,7 +31,6 @@ const double BODY_GM[N_BODIES] = {
     BODY_GM_NEPTUNE_AU3_DAY2,
     BODY_GM_PLUTO_AU3_DAY2
 };
-
 
 
 static void get_body_states(double et_sec, double X[N_BODIES][3], double V[N_BODIES][3], double A[N_BODIES][3]) {
@@ -54,6 +53,71 @@ static void get_body_states(double et_sec, double X[N_BODIES][3], double V[N_BOD
             A[b][0] += f * d_cb[0];
             A[b][1] += f * d_cb[1];
             A[b][2] += f * d_cb[2];
+        }
+    }
+}
+
+/*
+ * Расчёт ньютоновского ускорения MESSENGER
+ * относительно Меркурия.
+ * r_rel — положение MESSENGER относительно Меркурия.
+ * X     — барицентрические координаты тел.
+ */
+static void computeNewtonianAcceleration(const double r_rel[3], const double X[N_BODIES][3], double acceleration[3]) {
+    const double* x_mercury = X[1];
+
+    acceleration[0] = 0.0;
+    acceleration[1] = 0.0;
+    acceleration[2] = 0.0;
+
+
+    // Ускорение аппарата минус ускорение Меркурия.
+    for (int body = 0; body < N_BODIES; ++body) {
+
+        double d_msg[3];
+        double d_mercury[3];
+
+        for (int k = 0; k < 3; ++k) {
+            d_msg[k] = X[body][k] - x_mercury[k] - r_rel[k];
+            d_mercury[k] = X[body][k] - x_mercury[k];
+        }
+
+        const double r_msg2 =
+            d_msg[0] * d_msg[0] +
+            d_msg[1] * d_msg[1] +
+            d_msg[2] * d_msg[2];
+
+        if (r_msg2 <= 0.0) {
+            continue;
+        }
+
+        const double inv_msg_r3 = 1.0 / (r_msg2 * sqrt(r_msg2));
+
+        // Гравитация данного тела на MESSENGER.
+        for (int k = 0; k < 3; ++k) {
+            acceleration[k] += BODY_GM[body] * d_msg[k] * inv_msg_r3;
+        }
+
+        /*
+         * Ускорение Меркурия под действием
+         * остальных тел.
+         *
+         * Собственное ускорение Меркурия
+         * не учитывается.
+         */
+        if (body != 1) {
+            const double r_mercury2 =
+                d_mercury[0] * d_mercury[0] +
+                d_mercury[1] * d_mercury[1] +
+                d_mercury[2] * d_mercury[2];
+
+            if (r_mercury2 > 0.0) {
+                const double inv_mercury_r3 = 1.0 / (r_mercury2 * sqrt(r_mercury2));
+
+                for (int k = 0; k < 3; ++k) {
+                    acceleration[k] -= BODY_GM[body] * d_mercury[k] * inv_mercury_r3;
+                }
+            }
         }
     }
 }
@@ -138,101 +202,171 @@ static void eih_acceleration(const double x_A[3], const double v_A[3],
         acc_A[2] += factor4 * a_B[2];
     }
 }
+/*
+ * Добавление аналитического вклада
+ * точечной массы в матрицу da/dr.
+ *
+ * d — вектор от MESSENGER к источнику гравитации.
+ * gradient += mu * (3*d*d^T/r^5 - I/r^3)
+ */
+static void addPointMassGradient(int bodyIndex, const double d[3], double gradient[3][3]) {
+    const double r2 =
+        d[0] * d[0] +
+        d[1] * d[1] +
+        d[2] * d[2];
 
-/* Внутренний расчёт первых шести физических производных для rhs(). */
-static void computePhysicalDynamics(double et_days,
-                                 const double y[STATE_DIM],
-                                 double dydt[STATE_DIM],
-                                 const double X[N_BODIES][3],
-                                 const double V[N_BODIES][3],
-                                 const double A[N_BODIES][3],
-                                 const double cached_harmonics[3]) {
+    if (r2 <= 0.0) {
+        return;
+    }
+
+    const double inv_r = 1.0 / sqrt(r2);
+    const double inv_r3 = inv_r / r2;
+    const double inv_r5 = inv_r3 / r2;
+
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+
+            const double identity = (i == j) ? 1.0 : 0.0;
+
+            gradient[i][j] += BODY_GM[bodyIndex] * (
+                3.0 * d[i] * d[j] * inv_r5
+                - identity * inv_r3
+            );
+        }
+    }
+}
+
+/*
+ * Аналитический Якобиан ускорения
+ * относительно положения MESSENGER.
+ *
+ * gradient = da/dr.
+ *
+ * Учитывается ньютоновское взаимодействие
+ * всех точечных масс Солнечной системы.
+ */
+static void computeAccelerationGradient(const double r_rel[3], const double X[N_BODIES][3], double gradient[3][3]) {
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            gradient[i][j] = 0.0;
+        }
+    }
+
+    const double* x_mercury = X[1];
+
+    for (int body = 0; body < N_BODIES; ++body) {
+        double d[3];
+
+        for (int k = 0; k < 3; ++k) {
+            d[k] = X[body][k] - x_mercury[k] - r_rel[k];
+        }
+
+        addPointMassGradient(body, d, gradient);
+    }
+}
+
+/*Первые шесть физических производных.*/
+static void computePhysicalDynamics(
+    double et_days,
+    const double y[STATE_DIM],
+    double dydt[STATE_DIM],
+    const double X[N_BODIES][3],
+    const double cached_harmonics[3]
+) {
     double r_rel[3] = { y[0], y[1], y[2] };
     double v_rel[3] = { y[3], y[4], y[5] };
 
     double r_msg[3], v_msg[3];
-    for (int k = 0; k < 3; k++) {
-        r_msg[k] = X[1][k] + r_rel[k]; /* 1 = MERCURY */
+    for (int k = 0; k < 3; ++k) {
+        r_msg[k] = X[1][k] + r_rel[k];
         v_msg[k] = V[1][k] + v_rel[k];
     }
 
-    double a_msg[3];
+    double a_msg[3], a_merc[3];
     eih_acceleration(r_msg, v_msg, X, V, A, -1, a_msg);
-
-    double a_merc[3];
     eih_acceleration(X[1], V[1], X, V, A, 1, a_merc);
 
-    dydt[0] = v_rel[0];
-    dydt[1] = v_rel[1];
-    dydt[2] = v_rel[2];
+    for (int k = 0; k < 3; ++k)
+        dydt[k] = v_rel[k];
 
-    double a_harmonics_j2000[3] = {0.0, 0.0, 0.0};
+    double a_harm[3] = { 0.0, 0.0, 0.0 };
     if (cached_harmonics != NULL) {
-        a_harmonics_j2000[0] = cached_harmonics[0];
-        a_harmonics_j2000[1] = cached_harmonics[1];
-        a_harmonics_j2000[2] = cached_harmonics[2];
-    } else if (!mercury_gravity_acceleration(et_days, r_rel,
-                                            a_harmonics_j2000)) {
-        a_harmonics_j2000[0] = 0.0;
-        a_harmonics_j2000[1] = 0.0;
-        a_harmonics_j2000[2] = 0.0;
+        for (int k = 0; k < 3; ++k)
+            a_harm[k] = cached_harmonics[k];
+    } else if (!mercury_gravity_acceleration(et_days, r_rel, a_harm)) {
+        a_harm[0] = a_harm[1] = a_harm[2] = 0.0;
     }
 
-    dydt[3] = a_msg[0] - a_merc[0] + a_harmonics_j2000[0];
-    dydt[4] = a_msg[1] - a_merc[1] + a_harmonics_j2000[1];
-    dydt[5] = a_msg[2] - a_merc[2] + a_harmonics_j2000[2];
+    for (int k = 0; k < 3; ++k)
+        dydt[k + 3] = a_msg[k] - a_merc[k] + a_harm[k];
 }
 
-void rhs(double et_days,
-         const double y[AUGMENTED_STATE_DIM],
-         double dydt[AUGMENTED_STATE_DIM]) {
-    double X[N_BODIES][3], V[N_BODIES][3], A[N_BODIES][3];
-    get_body_states(et_days * DAY_SEC, X, V, A);
+/*
+* Вычисление Якобиана
+ *       [ 0      I ]
+ * J =   [ da/dr  0 ]
+ */
+static void computeDynamicsJacobian(
+    const double y[STATE_DIM],
+    double jacobian[STATE_DIM][STATE_DIM],
+    const double X[N_BODIES][3]
+) {
+    double gradient[3][3];
 
-    /* Первые шесть компонент — обычные уравнения движения. */
-    double baseHarmonics[3] = {0.0, 0.0, 0.0};
-    mercury_gravity_acceleration(et_days, y, baseHarmonics);
-    computePhysicalDynamics(et_days, y, dydt, X, V, A, baseHarmonics);
+    computeAccelerationGradient(y, X, gradient);
 
-    double jacobian[STATE_DIM][STATE_DIM];
-    const double positionStep = 1.0e-8; /* AU */
-    const double velocityStep = 1.0e-8; /* AU/day */
-
-    for (int column = 0; column < STATE_DIM; ++column) {
-        double plusState[STATE_DIM];
-        double minusState[STATE_DIM];
-        double plusDerivative[STATE_DIM];
-        double minusDerivative[STATE_DIM];
-
-        for (int k = 0; k < STATE_DIM; ++k) {
-            plusState[k] = y[k];
-            minusState[k] = y[k];
-        }
-
-        const double step = (column < 3) ? positionStep : velocityStep;
-        plusState[column] += step;
-        minusState[column] -= step;
-
-        const double* cachedHarmonics = (column >= 3) ? baseHarmonics : NULL;
-        computePhysicalDynamics(et_days, plusState, plusDerivative,
-                            X, V, A, cachedHarmonics);
-        computePhysicalDynamics(et_days, minusState, minusDerivative,
-                            X, V, A, cachedHarmonics);
-
-        for (int row = 0; row < STATE_DIM; ++row) {
-            jacobian[row][column] =
-                (plusDerivative[row] - minusDerivative[row]) / (2.0 * step);
+    for (int i = 0; i < STATE_DIM; ++i) {
+        for (int j = 0; j < STATE_DIM; ++j) {
+            jacobian[i][j] = 0.0;
         }
     }
 
+    //Верхний правый блок — единичная матрица 
+    for (int i = 0; i < 3; ++i)
+        jacobian[i][i + 3] = 1.0;
+
+    //Нижний левый блок — производная ускорения
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            jacobian[i + 3][j] = gradient[i][j];
+        }
+    }
+}
+
+/*
+ * Единая правая часть расширенной системы:
+ * 6 физических переменных;
+ * 36 элементов матрицы чувствительности Phi.
+ *
+ * dPhi/dt = J * Phi.
+ */
+void rhs(double et_days, const double y[AUGMENTED_STATE_DIM], double dydt[AUGMENTED_STATE_DIM]) {
+    double X[N_BODIES][3], V[N_BODIES][3], A[N_BODIES][3];
+
+    get_body_states(et_days * DAY_SEC, X, V, A);
+
+    // Первые шесть компонент — обычные уравнения движения.
+    double baseHarmonics[3] = { 0.0, 0.0, 0.0 };
+
+    mercury_gravity_acceleration(et_days, y, baseHarmonics);
+    computePhysicalDynamics(et_days, y, dydt, X, baseHarmonics);
+
+    // Якобиан
+    double jacobian[STATE_DIM][STATE_DIM];
+    computeDynamicsJacobian(y, jacobian, X);
+
+    // Решение dPhi/dt = J * Phi
     for (int row = 0; row < STATE_DIM; ++row) {
         for (int column = 0; column < STATE_DIM; ++column) {
             double sum = 0.0;
+
             for (int k = 0; k < STATE_DIM; ++k) {
-                const int phiIndex = STATE_DIM + k * STATE_DIM + column;
+                int phiIndex = STATE_DIM + k * STATE_DIM + column;
                 sum += jacobian[row][k] * y[phiIndex];
             }
-            dydt[STATE_DIM + row * STATE_DIM + column] = sum;
+
+            int outputIndex = STATE_DIM + row * STATE_DIM + column;
+            dydt[outputIndex] = sum;
         }
     }
 }
