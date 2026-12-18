@@ -4,8 +4,10 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Размерность фазового вектора y: [x, y, z, vx, vy, vz] */
+/* Шесть компонент физического состояния и 36 компонент матрицы Phi. */
 #define STATE_DIM 6
+#define VARIATIONAL_DIM 6
+#define AUGMENTED_STATE_DIM (STATE_DIM + VARIATIONAL_DIM * VARIATIONAL_DIM)
 
 /* Количество возмущающих тел Солнечной системы */
 #define N_BODIES  11
@@ -14,10 +16,9 @@ extern "C" {
 extern const char *BODY_NAMES[N_BODIES];
 extern const double BODY_GM[N_BODIES];
 
-/* 
- * Функция правой части дифференциального уравнения
- */
-void rhs(double et, const double y[STATE_DIM], double dydt[STATE_DIM]);
+/* Единая правая часть: состояние (6) + матрица чувствительности Phi (36). */
+void rhs(double et, const double y[AUGMENTED_STATE_DIM],
+         double dydt[AUGMENTED_STATE_DIM]);
 
 
 #ifdef __cplusplus

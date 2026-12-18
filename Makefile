@@ -27,6 +27,7 @@ CPP_SOURCES := \
     orbit/mercury_gravity.cpp \
     orbit/grav.cpp \
     orbit/orbit_runner.cpp \
+    orbit/orbit_fit_runner.cpp \
     light-time/cubic_spline.cpp \
     light-time/eop.cpp \
     light-time/light_time.cpp \
@@ -50,7 +51,7 @@ CPP_OBJECTS := $(patsubst %.cpp,$(BUILD_DIR)/%.o,$(CPP_SOURCES))
 OBJECTS     := $(C_OBJECTS) $(CPP_OBJECTS)
 DEPFILES    := $(OBJECTS:.o=.d)
 
-.PHONY: all clean check-deps run
+.PHONY: all clean check-deps run plot-fit
 
 all: $(TARGET)
 	@rm -f ramped_doppler
@@ -77,6 +78,9 @@ $(TARGET): $(OBJECTS)
 
 run: all
 	./$(TARGET) $(ARGS)
+
+plot-fit:
+	python3 doppler/plot_orbit_fit.py --results results
 
 clean:
 	rm -rf $(BUILD_DIR) $(TARGET) 

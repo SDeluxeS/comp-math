@@ -15,6 +15,7 @@ public:
                const std::vector<double>& y);
 
     double operator()(double xQuery) const;
+    double derivative(double xQuery) const;
 
     bool empty() const {
         return x_.empty();

@@ -15,7 +15,7 @@ void Spice::check(const std::string& operation) {
 
     SpiceChar message[1841]{};
     getmsg_c("LONG",
-             static_cast<SpiceInt>(sizeof(message)),
+             sizeof(message),
              message);
     reset_c();
 

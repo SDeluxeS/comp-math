@@ -18,7 +18,7 @@ int shGravLoadCoefficients(ShGrav &sh, const char *filename) {
     int lmax_read  = sh.lmax;
     double header[8];
     shtools::SHRead(filename,
-                    static_cast<int>(strlen(filename)),
+                    strlen(filename),
                     sh.cilm.data(),
                     sh.cilm_dim,
                     &lmax_read,

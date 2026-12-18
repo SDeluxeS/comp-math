@@ -30,6 +30,12 @@ struct RoundTripResult {
     }
 };
 
+struct RoundTripPartials {
+    // Производные времён события передачи/отражения по beta=(r0,v0).
+    std::array<double, 6> transmitTdbSecPerBeta{};
+    std::array<double, 6> bounceTdbSecPerBeta{};
+};
+
 class LightTimeSolver {
 public:
     LightTimeSolver(const Spice& spice,
@@ -41,6 +47,11 @@ public:
 
     RoundTripResult solveRoundTrip(
         const JulianDate& t3Tdb,
+        const Station& transmitter,
+        const Station& receiver) const;
+
+    RoundTripPartials differentiateRoundTrip(
+        const RoundTripResult& solution,
         const Station& transmitter,
         const Station& receiver) const;
 

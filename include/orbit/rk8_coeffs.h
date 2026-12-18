@@ -3,7 +3,7 @@
 
 
 #define RK8_STAGES 13
-#define STATE_DIM_MAX 6
+#define STATE_DIM_MAX 42
 
 
 /* Массив узлов (c_i). */
